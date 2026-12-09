@@ -665,8 +665,7 @@ PAGE = r"""<!DOCTYPE html>
   .pillgrid .spt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
                  white-space:normal;font-size:12.5px;word-break:break-word}
   #pick input{display:none}
-  .pillgrid .tick{display:none;color:var(--a);font-weight:700;flex:0 0 auto;font-size:12px}
-  .pillgrid .spk.on .tick{display:inline}
+  #hush.muted{background:#5a2a2a;border-color:var(--err);color:#ffc9c4}
   .rowbtns{display:flex;gap:8px;justify-content:center;width:100%;flex-wrap:wrap;margin-top:4px}
   .rowbtns button{padding:5px 12px;font-size:13px;min-height:0}
   /* ---------- 排序 / 密钥 面板 ---------- */
@@ -708,10 +707,7 @@ PAGE = r"""<!DOCTYPE html>
   <button id="next" class="go">接一轮</button>
   <button id="stop" class="ghost">停止</button>
   <button id="reset" class="ghost opt" title="把当前整场存档，然后开一个全新的空会议">新开会</button>
-  <label class="opt autolabel">
-    <input id="autoread" type="checkbox" checked style="width:16px;height:16px;cursor:pointer"> 自动朗读
-  </label>
-  <button id="hush" class="ghost opt" title="立刻停止朗读">静音</button>
+  <button id="hush" class="ghost opt" title="朗读默认开着，点它关掉">静音</button>
   <button id="more" class="ghost only-mobile" title="展开/收起话题、附件与设置">⋯</button>
 </div>
 <div class="bar two" id="bar2">
@@ -953,7 +949,15 @@ function render(s){
 /* ---- 朗读队列：一条读完自动读下一条 ---- */
 const Q = [];
 let playing = false, curA = null, seenLen = -1;
-function isAuto(){ return $('autoread') && $('autoread').checked; }
+/* 朗读默认一直开着；「静音」是个开关，关掉后新发言也不再读，按钮变色变字 */
+let muted = (localStorage.getItem('rt_muted') === '1');
+function isAuto(){ return !muted; }
+function paintMute(){
+  const b = $('hush'); if(!b) return;
+  b.classList.toggle('muted', muted);
+  b.textContent = muted ? '已静音' : '静音';
+  b.title = muted ? '现在是静音，点一下恢复朗读' : '点一下静音：停止朗读，之后的新发言也不读';
+}
 function highlight(i, on){
   const el = document.querySelector('.m[data-mid="'+i+'"]');
   if(el) el.classList.toggle('speaking', on);
@@ -979,7 +983,13 @@ function stopSpeak(){
   document.querySelectorAll('.m.speaking').forEach(e => e.classList.remove('speaking'));
   playing = false;
 }
-if($('hush')) $('hush').onclick = stopSpeak;
+if($('hush')) $('hush').onclick = () => {
+  muted = !muted;
+  localStorage.setItem('rt_muted', muted ? '1' : '0');
+  if(muted) stopSpeak();
+  paintMute();
+  if(!muted && $('status')) $('status').textContent = '已恢复朗读：下一条发言会自动读';
+};
 $('chat').onclick = (e) => {
   const t = e.target;
   if(t && t.classList && t.classList.contains('play')){
@@ -987,11 +997,7 @@ $('chat').onclick = (e) => {
     enqueue(parseInt(t.getAttribute('data-i'), 10));
   }
 };
-if($('autoread')){
-  const saved = localStorage.getItem('rt_autoread');
-  if(saved !== null) $('autoread').checked = (saved === '1');
-  $('autoread').onchange = () => localStorage.setItem('rt_autoread', $('autoread').checked ? '1' : '0');
-}
+paintMute();
 
 $('filesbar').onclick = async (e) => {
   const name = e.target.getAttribute && e.target.getAttribute('data-f');
@@ -1086,7 +1092,7 @@ function buildOrder(active, srvOnly, srvStart){
   if (savedStart) $('startat').value = savedStart;
   buildStartGrid(active);
   $('pick').innerHTML = active.map(x =>
-    '<label class="spk on" title="' + esc(x.name) + '"><input type="checkbox" data-name="' + esc(x.name) + '" checked><span class="tick">✓</span><span class="spt">' + esc(x.name) + '</span></label>').join('');
+    '<label class="spk on" title="' + esc(x.name) + '"><input type="checkbox" data-name="' + esc(x.name) + '" checked><span class="spt">' + esc(x.name) + '</span></label>').join('');
   if (savedOnly){
     document.querySelectorAll('#pick input').forEach(cb => { cb.checked = savedOnly.includes(cb.dataset.name); });
   }
