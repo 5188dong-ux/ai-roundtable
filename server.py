@@ -958,8 +958,8 @@ function isAuto(){ return !muted; }
 function paintMute(){
   const b = $('hush'); if(!b) return;
   b.classList.toggle('muted', muted);
-  b.textContent = muted ? '已静音' : '静音';
-  b.title = muted ? '现在是静音，点一下恢复朗读' : '点一下静音：停止朗读，之后的新发言也不读';
+  b.textContent = muted ? '朗读' : '静音';   // 两个字，按钮宽度不跳
+  b.title = muted ? '现在是静音，点一下开始朗读' : '点一下静音：停止朗读，之后的新发言也不读';
 }
 function highlight(i, on){
   const el = document.querySelector('.m[data-mid="'+i+'"]');
