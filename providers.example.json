@@ -1,0 +1,53 @@
+{
+  "_说明": "每一家发言席位一条。base_url 只要是 OpenAI 兼容端点即可；key_env 是「环境变量名」，程序会用 os.environ[key_env] 取值，不把密钥写进这个文件。本机端点（127.0.0.1 / localhost / 192.168.* / 10.*）不需要密钥。示例里的模型名请按你自己账号可用的模型改。",
+  "system_prompt": "你是圆桌讨论中的一员。所有人看到的是同一段对话记录。请接着前面的人往下说：可以补充、反驳或推进，不要复述别人已经说过的内容，不要写开场白和自我介绍。控制在 200 字以内，直接说观点。记录里标「我（主持人）」的是本次会议的主持人；其他以人名出现、又不是模型名字的，是主持人手工转述的参与者或别的 AI，可以正常回应他们。",
+  "providers": [
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "base_url": "https://api.deepseek.com/v1",
+      "model": "deepseek-chat",
+      "key_env": "DEEPSEEK_API_KEY",
+      "enabled": true
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "model": "gemini-2.5-flash",
+      "key_env": "GEMINI_API_KEY",
+      "enabled": true,
+      "note": "Gemini 3.x 带思考 token，max_tokens 给小了会只思考不出正文"
+    },
+    {
+      "id": "groq",
+      "name": "Groq",
+      "base_url": "https://api.groq.com/openai/v1",
+      "model": "openai/gpt-oss-120b",
+      "key_env": "GROQ_API_KEY",
+      "enabled": false,
+      "prompt_chars": 4000,
+      "note": "Groq 免费层单次请求上限小，prompt_chars 让它只带最近 4000 字，避免 HTTP 413；前面有 Cloudflare，server.py 已统一带浏览器 UA"
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "base_url": "https://openrouter.ai/api/v1",
+      "model": "meta/llama-3.3-70b-instruct:free",
+      "key_env": "OPENROUTER_API_KEY",
+      "enabled": false,
+      "max_tokens": 2000,
+      "note": "免费模型里不少是思考型，max_tokens 给小了会返回空正文；server.py 遇到 finish=length 会自动加倍到 12000"
+    },
+    {
+      "id": "ollama",
+      "name": "本机 Ollama",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "model": "qwen2.5:7b",
+      "key_env": "",
+      "enabled": false,
+      "timeout": 180,
+      "note": "本机端点不需要密钥，慢模型可以把 timeout 调大"
+    }
+  ]
+}

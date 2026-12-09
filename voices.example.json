@@ -1,0 +1,47 @@
+{
+  "_说明": "每个发言口配一个音色。voice 用 edge-tts 的微软神经语音；rate/pitch 只是语调微调。改完不用重启，下一次朗读就生效。speakers 里的名字要和 providers.json 里的 name 一致。",
+  "_可选音色": [
+    "zh-CN-XiaoxiaoNeural   女·温暖（新闻/小说）",
+    "zh-CN-XiaoyiNeural     女·活泼（动漫/小说）",
+    "zh-CN-YunjianNeural    男·激昂（体育/小说）",
+    "zh-CN-YunxiNeural      男·阳光活泼",
+    "zh-CN-YunxiaNeural     男·可爱（动漫）",
+    "zh-CN-YunyangNeural    男·专业可靠（新闻）",
+    "zh-CN-liaoning-XiaobeiNeural  女·东北话（幽默）",
+    "zh-CN-shaanxi-XiaoniNeural    女·陕西话（明朗）",
+    "zh-TW-HsiaoChenNeural  女·台湾国语",
+    "zh-HK-HiuMaanNeural    女·粤语"
+  ],
+  "default": {
+    "voice": "zh-CN-XiaoxiaoNeural",
+    "rate": "+0%",
+    "pitch": "+0Hz"
+  },
+  "speakers": {
+    "我": {
+      "voice": "zh-CN-YunjianNeural",
+      "rate": "-20%",
+      "pitch": "+0Hz"
+    },
+    "DeepSeek": {
+      "voice": "zh-CN-YunyangNeural",
+      "rate": "-20%",
+      "pitch": "-8Hz"
+    },
+    "Gemini": {
+      "voice": "zh-CN-XiaoxiaoNeural",
+      "rate": "-20%",
+      "pitch": "+0Hz"
+    },
+    "Groq": {
+      "voice": "zh-HK-HiuGaaiNeural",
+      "rate": "-24%",
+      "pitch": "+6Hz"
+    },
+    "本机 Ollama": {
+      "voice": "zh-CN-liaoning-XiaobeiNeural",
+      "rate": "-18%",
+      "pitch": "+2Hz"
+    }
+  }
+}

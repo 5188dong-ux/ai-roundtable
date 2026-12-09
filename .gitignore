@@ -1,0 +1,14 @@
+# 运行时生成，不入库
+_state.json
+_state.json.tmp
+_keys.dat
+_token.txt
+_tts/
+_archive/
+__pycache__/
+*.pyc
+.DS_Store
+
+# 自己的配置（从 *.example.json 复制后改）
+providers.json
+voices.json
