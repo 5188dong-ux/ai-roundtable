@@ -625,7 +625,8 @@ PAGE = r"""<!DOCTYPE html>
     #pick{gap:6px}
     footer{flex-wrap:wrap;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
     #mine{order:-1;flex:1 1 100%;min-width:0;max-height:30vh;font-size:16px}
-    #speaker{flex:1 1 40%;min-width:0;max-width:44%;min-height:42px}
+    #speaker{flex:1 1 38%;min-width:0;max-width:40%;min-height:42px}
+    #hush{padding:10px 12px}
     #say{flex:0 0 auto;padding:10px 22px}
     #titlebar{padding:5px 12px 6px}
     #titlebar #ttl{font-size:14px}
@@ -696,6 +697,7 @@ PAGE = r"""<!DOCTYPE html>
   #maskfile #filesbar{display:block;margin-bottom:14px}
   #maskfile #filesbar .chip{display:inline-block;margin:0 6px 8px 0}
   #filebtn{flex:0 0 auto}
+  #hush{flex:0 0 auto}
 </style>
 </head>
 <body>
@@ -707,7 +709,6 @@ PAGE = r"""<!DOCTYPE html>
   <button id="next" class="go">接一轮</button>
   <button id="stop" class="ghost">停止</button>
   <button id="reset" class="ghost opt" title="把当前整场存档，然后开一个全新的空会议">新开会</button>
-  <button id="hush" class="ghost opt" title="朗读默认开着，点它关掉">静音</button>
   <button id="more" class="ghost only-mobile" title="展开/收起话题、附件与设置">⋯</button>
 </div>
 <div class="bar two" id="bar2">
@@ -739,7 +740,7 @@ PAGE = r"""<!DOCTYPE html>
     <button id="stop2" class="ghost">停止</button>
   </div>
   <select id="speaker" title="以谁的身份发言"></select>
-  <button id="addspk" class="ghost" title="新增一个发言口">＋</button>
+  <button id="hush" class="ghost" title="朗读开关">静音</button>
   <textarea id="mine" rows="1" placeholder="说一句话 —— Enter 换行，Ctrl+Enter 发送"></textarea>
   <button id="filebtn" class="ghost" title="添加附件">附件</button>
   <button id="say">发言</button>
@@ -809,16 +810,18 @@ function saveSpeakers(list){ localStorage.setItem('rt_speakers', JSON.stringify(
 function renderSpeakers(){
   const cur = $('speaker').value;
   const list = loadSpeakers();
-  $('speaker').innerHTML = list.map(n=>'<option>'+esc(n)+'</option>').join('');
+  $('speaker').innerHTML = list.map(n=>'<option>'+esc(n)+'</option>').join('')
+    + '<option value="__add__">＋ 新增发言口…</option>';
   if(list.includes(cur)) $('speaker').value = cur;
 }
-$('addspk').onclick = () => {
+/* 「＋ 新增发言口…」放在发言口下拉菜单里，选中它就问名字 */
+$('speaker').onchange = () => {
+  if($('speaker').value !== '__add__') return;
   const n = (prompt('新增一个发言口（名字，例如：豆包）')||'').trim();
-  if(!n) return;
   const list = loadSpeakers();
-  if(!list.includes(n)){ list.push(n); saveSpeakers(list); }
+  if(n && !list.includes(n)){ list.push(n); saveSpeakers(list); }
   renderSpeakers();
-  $('speaker').value = n;
+  $('speaker').value = n || list[0] || '我';
 };
 
 async function refresh(){
