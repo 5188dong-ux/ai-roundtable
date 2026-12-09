@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AI Roundtable —— 让多个大模型围着一张桌子，轮流发言。
-
-单文件、零依赖（语音朗读可选装 edge-tts）：Python 自带的 http.server 提供页面与接口，
-浏览器里开会、手机也能看，会上谁说了什么一条不丢。
+圆桌讨论 v3
+v3 新增：
+  · 多个真人/外部 AI 的发言口（例如本机的豆包，你手工转述她的回答）
+  · 会话状态落盘，重启不丢记录
+v2 已有：
+  · 随时插话；挂附件；「接一轮」控制节奏
 
 用法：python server.py [端口]   →   http://127.0.0.1:<端口>
-配置：同目录 providers.json（模型席位）、voices.json（音色，可选）
+配置：同目录 providers.json
 """
 
 import hashlib
@@ -58,6 +60,7 @@ STATE = {
     "wait_limit": 0,      # 这个席位的超时上限，超了就跳过
     "only": [],           # 「谁发言」的勾选，存服务端，多设备共用；[] = 全部
     "start_at": "",       # 「从谁开始」
+    "order": [],          # 自定义出场顺序（姓名数组）；[] = 按 providers.json 的配置顺序
 }
 TRANS_SYS = DEFAULT_SYSTEM
 
@@ -66,7 +69,7 @@ TRANS_SYS = DEFAULT_SYSTEM
 
 def save_state():
     try:
-        snap = {k: STATE[k] for k in ("topic", "rounds_done", "messages", "files", "only", "start_at")}
+        snap = {k: STATE[k] for k in ("topic", "rounds_done", "messages", "files", "only", "start_at", "order")}
         tmp = STATE_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(snap, f, ensure_ascii=False)
@@ -88,6 +91,7 @@ def load_state():
         # 「谁发言 / 从谁开始」存服务端，手机和电脑共用一套，避免各设备各自默认全选
         STATE["only"] = [str(x) for x in (snap.get("only") or [])]
         STATE["start_at"] = snap.get("start_at", "") or ""
+        STATE["order"] = [str(x) for x in (snap.get("order") or [])]
         if STATE["messages"]:
             STATE["status"] = "已恢复上次记录（%d 条）" % len(STATE["messages"])
     except Exception:
@@ -96,19 +100,45 @@ def load_state():
 
 # ---------------------------------------------------------------- 配置
 
+# 页面上填的密钥存这里（本机磁盘，权限 600）；环境变量优先，其次才是这个文件
+KEYS_FILE = os.path.join(HERE, "_keys.json")
+
+
+def load_saved_keys():
+    try:
+        with open(KEYS_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return {str(k): str(v) for k, v in d.items() if str(v).strip()}
+    except Exception:
+        return {}
+
+
+def save_saved_keys(d):
+    tmp = KEYS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, KEYS_FILE)
+    try:
+        os.chmod(KEYS_FILE, 0o600)
+    except Exception:
+        pass
+
+
 def load_config():
     with open(PROVIDERS_FILE, "r", encoding="utf-8") as f:
         cfg = json.load(f)
+    saved = load_saved_keys()
     active = []
     for p in cfg.get("providers", []):
         p.pop("_skip_reason", None)
         if not p.get("enabled", True):
             continue
-        key = os.environ.get(p.get("key_env", ""), "").strip()
+        env = (p.get("key_env") or "").strip()
+        key = (os.environ.get(env) or saved.get(env) or "").strip() if env else ""
         base = p.get("base_url", "")
         is_local = any(s in base for s in ("127.0.0.1", "localhost", "192.168.", "10."))
         if not key and not is_local:
-            p["_skip_reason"] = "缺少密钥（%s）" % p.get("key_env", "?")
+            p["_skip_reason"] = "缺少密钥（%s）" % (env or "?")
             continue
         p["_key"] = key or "not-needed"
         active.append(p)
@@ -316,16 +346,21 @@ def archive_meeting(reason=""):
 
 # ---------------------------------------------------------------- 发言循环
 
-def pick_order(providers, start_at="", only=None, k=0):
+def pick_order(providers, start_at="", only=None, k=0, order=None):
     """算出这一轮谁先说、谁后说。
 
     start_at: 从谁开始（空=按配置顺序）
     only:     只让这些名字发言（空=None=全部）
     k:        这一批里的第几轮（0 起），每多一轮起点往后挪一位，等于自动轮换
+    order:    自定义出场顺序（姓名数组），空=按 providers.json 的顺序
     """
     sel = [p for p in providers if (not only or p.get("name") in only)]
     if not sel:
         return []
+    if order:
+        # 用户点「排序」调过的顺序：名单里的按名单排，没在名单里的接在后面
+        pos = {n: i for i, n in enumerate(order)}
+        sel = sorted(sel, key=lambda p: pos.get(p.get("name"), len(pos) + 1))
     base = 0
     if start_at:
         for i, p in enumerate(sel):
@@ -340,7 +375,7 @@ def run_rounds(n_rounds, start_at="", only=None):
     providers = load_config()[1]
     try:
         for k in range(n_rounds):
-            order = pick_order(providers, start_at, only, k)
+            order = pick_order(providers, start_at, only, k, STATE.get("order") or None)
             if not order:
                 with STATE_LOCK:
                     STATE["status"] = "没有可发言的人（检查「谁发言」的勾选）"
@@ -526,7 +561,7 @@ PAGE = r"""<!DOCTYPE html>
   .bar{padding:12px 20px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--bg);position:sticky;top:0;z-index:6}
   .bar.two{top:var(--h1,57px);z-index:5;padding:8px 20px}
   h1{font-size:15px;margin:0 14px 0 0;font-weight:600}
-  input[type=text],textarea{flex:1;min-width:200px;background:var(--card);border:1px solid var(--line);color:var(--ink);padding:9px 12px;border-radius:8px;font-size:14px}
+  input[type=text],input[type=password],textarea{flex:1;min-width:200px;background:var(--card);border:1px solid var(--line);color:var(--ink);padding:9px 12px;border-radius:8px;font-size:14px}
   textarea{font-family:inherit;line-height:1.55;resize:none;overflow-y:hidden;white-space:pre-wrap;max-height:34vh;display:block}
   input[type=number]{width:60px;background:var(--card);border:1px solid var(--line);color:var(--ink);padding:9px 8px;border-radius:8px}
   select{background:var(--card);border:1px solid var(--line);color:var(--ink);padding:9px 10px;border-radius:8px;font-size:14px}
@@ -535,6 +570,7 @@ PAGE = r"""<!DOCTYPE html>
   button.go{background:#1f8f4e}
   button:disabled{opacity:.45;cursor:default}
   #who{padding:8px 20px;color:var(--dim);font-size:13px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+  #whobtn{display:none;padding:3px 10px;font-size:12px;min-height:0}
   #filesbar{color:var(--dim);font-size:13px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   .chip{background:#12233a;border:1px solid #1d3a66;color:var(--a);padding:3px 9px;border-radius:20px;font-size:12px}
   .chip b{color:var(--err);cursor:pointer;margin-left:6px}
@@ -589,17 +625,86 @@ PAGE = r"""<!DOCTYPE html>
     #pick{gap:6px}
     footer{flex-wrap:wrap;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
     #mine{order:-1;flex:1 1 100%;min-width:0;max-height:30vh;font-size:16px}
-    #speaker{flex:1 1 auto;min-width:0;max-width:52%;min-height:42px}
+    #speaker{flex:1 1 40%;min-width:0;max-width:44%;min-height:42px}
     #say{flex:0 0 auto;padding:10px 22px}
+    #titlebar{padding:5px 12px 6px}
+    #titlebar #ttl{font-size:14px}
+    .m .mid{display:none}
+    #who{display:flex;gap:8px;align-items:center;padding:6px 12px;font-size:12px}
+    #who #whotext{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    #who.open #whotext{white-space:normal;overflow:visible}
+    #whobtn{display:inline-flex;flex:0 0 auto;align-items:center}
+    /* 展开后的设置面板：手机上按行排，别散成碎片 */
+    body.more #bar2{display:block;padding:10px 12px}
+    #bar2 .mid-lbl{display:none}
+    #bar2 #startat{width:100%;margin:4px 0 8px}
+    #bar2 .who-lbl{display:block;margin:8px 0 2px}
+    #bar2 #ordernote{display:block;width:100%;margin-top:6px;line-height:1.5}
+    #filebtn{padding:10px 12px;font-size:14px}
   }
+  #bar2 .lbl{color:var(--dim);font-size:13px}
+  /* ---------- 会议标题条 ---------- */
+  #titlebar{display:flex;align-items:center;gap:8px;padding:6px 20px;border-bottom:1px solid var(--line);
+            background:#12151b;font-size:14px;min-height:38px}
+  #titlebar .tl{color:var(--dim);font-size:12px;flex:0 0 auto}
+  #titlebar #ttl{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #titlebar #ttl.empty{color:var(--dim);font-weight:400}
+  #titlebar #ttlbtn{padding:4px 10px;font-size:12px;min-height:0}
+  /* ---------- 底栏里的运行状态 ---------- */
+  #runbar{display:none;flex:1 1 100%;align-items:flex-start;gap:8px;font-size:13px;color:var(--dim);
+          padding:0 0 7px;margin-bottom:6px;border-bottom:1px solid var(--line);min-width:0;overflow:hidden}
+  #runbar.on{display:flex}
+  #runbar .dot{flex:0 0 auto;margin-top:8px}
+  #runbar #runtext{flex:1 1 auto;min-width:0;overflow:hidden;line-height:1.45;
+          display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal}
+  #runbar button{flex:0 0 auto;padding:4px 12px;font-size:12px;min-height:0}
+  /* ---------- 胶囊：等长、居中 ---------- */
+  .pillgrid{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;width:100%;margin:6px 0 4px}
+  .pillgrid .spk{flex:0 0 auto;width:154px;justify-content:center;text-align:center;align-items:center;
+                 padding:6px 8px;line-height:1.3;gap:4px}
+  .pillgrid .spt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+                 white-space:normal;font-size:12.5px;word-break:break-word}
+  #pick input{display:none}
+  .pillgrid .tick{display:none;color:var(--a);font-weight:700;flex:0 0 auto;font-size:12px}
+  .pillgrid .spk.on .tick{display:inline}
+  .rowbtns{display:flex;gap:8px;justify-content:center;width:100%;flex-wrap:wrap;margin-top:4px}
+  .rowbtns button{padding:5px 12px;font-size:13px;min-height:0}
+  /* ---------- 排序 / 密钥 面板 ---------- */
+  .orow{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)}
+  .orow .on{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+  .orow .oi{color:var(--dim);font-size:12px;width:18px;flex:0 0 auto;text-align:right}
+  .orow button{padding:4px 10px;font-size:13px;min-height:0;flex:0 0 auto}
+  .krow{padding:10px 0;border-bottom:1px solid var(--line)}
+  .krow .kh{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+  .krow .kn{font-size:14px;font-weight:600}
+  .krow .ke{color:var(--dim);font-size:12px;font-family:ui-monospace,Consolas,monospace}
+  .krow .ks{font-size:12px;margin-left:auto}
+  .krow .ks.ok{color:var(--me)}
+  .krow .ks.miss{color:var(--err)}
+  .krow .ki{display:flex;gap:8px;margin-top:6px}
+  .krow .ki input{flex:1;min-width:0;padding:7px 10px;font-size:13px}
+  .krow .ki button{flex:0 0 auto;padding:6px 12px;font-size:13px;min-height:0}
+  /* ---------- 弹窗 ---------- */
+  #mask,#maskfile,#maskorder,#maskkeys{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:20;display:flex;
+        align-items:center;justify-content:center;padding:18px}
+  #mask.hide,#maskfile.hide,#maskorder.hide,#maskkeys.hide{display:none}
+  .sheet{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;
+         width:100%;max-width:420px;box-shadow:0 20px 60px rgba(0,0,0,.5);max-height:86vh;overflow:auto}
+  .sheet #mtitle,.sheet .mtitle{font-size:16px;font-weight:700;margin-bottom:6px}
+  .sheet #mdesc,.sheet .mdesc{color:var(--dim);font-size:13px;margin-bottom:12px;line-height:1.6}
+  .sheet #minput{width:100%;min-width:0;margin-bottom:14px}
+  .sheet .mbtns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+  #maskfile #filesbar{display:block;margin-bottom:14px}
+  #maskfile #filesbar .chip{display:inline-block;margin:0 6px 8px 0}
+  #filebtn{flex:0 0 auto}
 </style>
 </head>
 <body>
 <div class="bar">
   <h1>圆桌</h1>
   <input id="topic" class="opt" type="text" placeholder="讨论话题（可留空）">
-  <input id="rounds" class="opt" type="number" min="1" max="20" value="1">
-  <button id="go" class="opt">跑这么多轮</button>
+  <input id="rounds" type="number" min="1" max="20" value="1" title="跑几轮">
+  <button id="go">跑几轮</button>
   <button id="next" class="go">接一轮</button>
   <button id="stop" class="ghost">停止</button>
   <button id="reset" class="ghost opt" title="把当前整场存档，然后开一个全新的空会议">新开会</button>
@@ -610,26 +715,88 @@ PAGE = r"""<!DOCTYPE html>
   <button id="more" class="ghost only-mobile" title="展开/收起话题、附件与设置">⋯</button>
 </div>
 <div class="bar two" id="bar2">
-  <span style="color:var(--dim);font-size:13px">附件</span>
-  <input id="file" type="file" multiple style="color:var(--dim);font-size:13px;flex:0 1 auto">
-  <div id="filesbar"></div>
-  <span style="color:var(--dim);font-size:13px;margin-left:12px">从</span>
-  <select id="startat" title="这一轮从谁开始"></select>
-  <span style="color:var(--dim);font-size:13px">开始</span>
-  <span style="color:var(--dim);font-size:13px;margin-left:10px">谁发言</span>
-  <span id="pick" style="display:flex;gap:5px;flex-wrap:wrap"></span>
-  <button id="allspk" class="ghost" style="padding:3px 9px;font-size:12px">全选</button>
+  <span class="lbl who-lbl">从谁开始</span>
+  <select id="startat" style="display:none"></select>
+  <div id="startgrid" class="pillgrid"></div>
+  <span class="lbl who-lbl">谁发言</span>
+  <div id="pick" class="pillgrid"></div>
+  <div class="rowbtns">
+    <button id="pickall" class="ghost">全选</button>
+    <button id="picknone" class="ghost">全不选</button>
+    <button id="orderbtn" class="ghost">排序</button>
+    <button id="keybtn" class="ghost">密钥</button>
+  </div>
   <span id="ordernote" style="color:var(--dim);font-size:12px;width:100%"></span>
 </div>
-<div id="who">正在读取配置…</div>
+<div id="titlebar">
+  <span class="tl">标题</span>
+  <span id="ttl" class="empty">未命名会议</span>
+  <button id="ttlbtn" class="ghost" title="改这场会议的标题">改</button>
+</div>
+<div id="who"><span id="whotext">正在读取配置…</span><button id="whobtn" class="ghost">全部</button></div>
 <div id="status"></div>
 <div id="chat"></div>
 <footer>
+  <div id="runbar">
+    <span class="dot"></span>
+    <span id="runtext"></span>
+    <button id="stop2" class="ghost">停止</button>
+  </div>
   <select id="speaker" title="以谁的身份发言"></select>
   <button id="addspk" class="ghost" title="新增一个发言口">＋</button>
   <textarea id="mine" rows="1" placeholder="说一句话 —— Enter 换行，Ctrl+Enter 发送"></textarea>
+  <button id="filebtn" class="ghost" title="添加附件">附件</button>
   <button id="say">发言</button>
 </footer>
+
+<div id="mask" class="hide">
+  <div class="sheet">
+    <div id="mtitle">新会议</div>
+    <div id="mdesc"></div>
+    <input id="minput" type="text" placeholder="这场讨论叫什么？（可留空）" maxlength="120">
+    <div class="mbtns">
+      <button id="mcancel" class="ghost">取消</button>
+      <button id="mskip" class="ghost">跳过，不设标题</button>
+      <button id="mok">确定</button>
+    </div>
+  </div>
+</div>
+
+<div id="maskorder" class="hide">
+  <div class="sheet">
+    <div class="mtitle">出场顺序</div>
+    <div class="mdesc">从上到下就是这一轮的发言顺序。连跑多轮时，每轮起点会自动往后挪一位。</div>
+    <div id="orderlist"></div>
+    <div class="mbtns">
+      <button id="orderreset" class="ghost">恢复默认顺序</button>
+      <button id="orderok">完成</button>
+    </div>
+  </div>
+</div>
+
+<div id="maskkeys" class="hide">
+  <div class="sheet">
+    <div class="mtitle">API 密钥</div>
+    <div class="mdesc">填一次就存在本机 <code>_keys.json</code>（权限 600，不会进 git 仓库）。环境变量里的密钥优先于这里。留空保存 = 删除。</div>
+    <div id="keylist"></div>
+    <div class="mbtns">
+      <button id="keyok" class="ghost">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="maskfile" class="hide">
+  <div class="sheet">
+    <div class="mtitle">附件</div>
+    <div class="mdesc">文本文件（.md / .txt / .json / .csv / .srt 等）。单文件 4000 字、合计 12000 字，每个席位都会读到。</div>
+    <div id="filesbar"></div>
+    <input id="file" type="file" multiple style="display:none">
+    <div class="mbtns">
+      <button id="filepick">选择文件…</button>
+      <button id="fileok" class="ghost">关闭</button>
+    </div>
+  </div>
+</div>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -662,19 +829,90 @@ async function refresh(){
   try{ const s = await (await fetch('/api/state',{cache:'no-store'})).json(); render(s); }
   catch(e){ $('status').textContent = '连不上后端：'+e; }
 }
+let curTopic = '';
+let modalMode = 'new';
+let pendingCounts = '';
+
+/* ---- 弹窗：新开会 / 改标题 ---- */
+function openModal(mode, s){
+  modalMode = mode;
+  if(mode === 'new'){
+    const n = s ? (s.messages||[]).length : 0, r = s ? (s.rounds_done||0) : 0;
+    $('mtitle').textContent = '开一个新会议';
+    $('mdesc').textContent = '当前这场（' + r + ' 轮 / ' + n + ' 条）会先存档到 _archive 再清空。给新会议起个标题：';
+    $('minput').value = '';
+    $('minput').placeholder = '这场讨论叫什么？（可留空）';
+    $('mok').textContent = '开始新会议';
+    $('mskip').style.display = '';
+  } else {
+    $('mtitle').textContent = '改会议标题';
+    $('mdesc').textContent = '只改标题，不动会议记录。';
+    $('minput').value = curTopic;
+    $('minput').placeholder = '这场讨论叫什么？';
+    $('mok').textContent = '保存';
+    $('mskip').style.display = 'none';
+  }
+  $('mask').classList.remove('hide');
+  setTimeout(()=>{ try{ $('minput').focus(); }catch(e){} }, 60);
+}
+function closeModal(){ $('mask').classList.add('hide'); }
+$('mcancel').onclick = closeModal;
+$('mask').onclick = e => { if(e.target === $('mask')) closeModal(); };
+$('minput').addEventListener('keydown', e => {
+  if(e.key === 'Enter'){ e.preventDefault(); $('mok').click(); }
+});
+$('mskip').onclick = () => { $('minput').value = ''; $('mok').click(); };
+$('mok').onclick = async () => {
+  const v = $('minput').value.trim();
+  const mode = modalMode;
+  closeModal();
+  try{
+    if(mode === 'new'){
+      const res = await (await fetch('/api/newroom',{method:'POST',
+        headers:{'Content-Type':'application/json; charset=utf-8'},
+        body:JSON.stringify({topic:v})})).json();
+      if(res.error){ alert(res.error); return; }
+      if(res.archive) pendingCounts = res.archive;
+    } else {
+      await fetch('/api/topic',{method:'POST',
+        headers:{'Content-Type':'application/json; charset=utf-8'},
+        body:JSON.stringify({topic:v})});
+    }
+  }catch(e){ alert('操作失败：' + e); }
+  refresh();
+};
+$('ttlbtn').onclick = () => openModal('title');
+$('stop2').onclick = () => post('/api/stop');
+
 function render(s){
   $('go').disabled = s.running; $('next').disabled = s.running; $('stop').disabled = !s.running;
   let st = s.status || '';
-  if(s.running && s.wait_start){
-    const el = Math.max(0, Math.floor(Date.now()/1000) - s.wait_start);
-    st += '（已等 ' + el + ' 秒' + (s.wait_limit ? '，最多 ' + s.wait_limit + ' 秒就跳过' : '') + '）';
+  let waited = 0;
+  if(s.running && s.wait_start) waited = Math.max(0, Math.floor(Date.now()/1000) - s.wait_start);
+
+  // 顶部只在「没在跑」时显示状态；运行中的进度放到固定底栏，长会也能一眼看到
+  $('status').innerHTML = s.running ? '' : esc(st);
+
+  const rb = $('runbar');
+  if(s.running){
+    rb.classList.add('on');
+    let line = st;
+    if(waited) line += '（已等 ' + waited + ' 秒' + (s.wait_limit ? '，最多 ' + s.wait_limit + ' 秒就跳过' : '') + '）';
+    $('runtext').textContent = line;
+  } else {
+    rb.classList.remove('on');
   }
-  $('status').innerHTML = s.running ? '<span class="dot"></span>'+esc(st) : esc(st);
+
+  // 会议标题
+  curTopic = (s.topic || '').trim();
+  $('ttl').textContent = curTopic || '未命名会议';
+  $('ttl').classList.toggle('empty', !curTopic);
+  document.title = (curTopic ? curTopic + ' · ' : '') + '圆桌';
   $('filesbar').innerHTML = (s.files||[]).map(f =>
     '<span class="chip">'+esc(f.name)+' · '+f.size+' 字<b data-f="'+esc(f.name)+'">×</b></span>').join('');
 
   let html = '';
-  if(s.topic) html += '<div class="m topic"><div class="h"><span class="n">话题</span></div><div class="t">'+esc(s.topic)+'</div></div>';
+  // 话题已经在顶部标题条里，聊天区不再重复一张卡片
   s.messages.forEach((m, idx) => {
     let cls = 'm', meta;
     if(m.role === 'user'){
@@ -682,7 +920,7 @@ function render(s){
       meta = esc(m.t);
     } else {
       if(m.error) cls = 'm err';
-      meta = '第 '+m.round+' 轮 · '+esc(m.model||'')+' · '+esc(m.t);
+      meta = '第 '+m.round+' 轮 · <span class="mid">'+esc(m.model||'')+' · </span>'+esc(m.t);
     }
     const playBtn = (m.error || !m.text) ? '' : '<b class="play" data-i="'+idx+'" title="朗读这条">▶</b>';
     html += '<div class="'+cls+'" data-mid="'+idx+'"><div class="h"><span class="n">'+esc(m.name)+'</span>'
@@ -803,6 +1041,26 @@ function paintChips(){
     l.classList.toggle('on', cb.checked);
   });
 }
+/* 「从谁开始」：等长胶囊，单选 */
+function buildStartGrid(active){
+  const options = [{name:'', label:'自动顺序'}].concat(active.map(x => ({name:x.name, label:x.name})));
+  $('startgrid').innerHTML = options.map(o =>
+    '<label class="spk" data-start="' + esc(o.name) + '" title="' + esc(o.label) + '"><span class="spt">' + esc(o.label) + '</span></label>').join('');
+  paintStart();
+  $('startgrid').onclick = (e) => {
+    const el = e.target.closest('.spk'); if (!el) return;
+    $('startat').value = el.dataset.start || '';
+    localStorage.setItem('rt_startat', $('startat').value);
+    paintStart();
+    syncChips(true); previewOrder();
+  };
+}
+function paintStart(){
+  const cur = ($('startat') && $('startat').value) || '';
+  document.querySelectorAll('#startgrid .spk').forEach(el => {
+    el.classList.toggle('on', (el.dataset.start || '') === cur);
+  });
+}
 function selNames(){
   return [...document.querySelectorAll('#pick input')].filter(x => x.checked).map(x => x.dataset.name);
 }
@@ -823,23 +1081,108 @@ function buildOrder(active, srvOnly, srvStart){
   let savedOnly = null;
   if (srvOnly && srvOnly.length) { savedOnly = srvOnly; }
   else if (srvOnly && srvOnly.length === 0) { savedOnly = null; }   // 服务端说「全部」
-  $('startat').innerHTML = '<option value="">自动（按配置顺序）</option>'
+  $('startat').innerHTML = '<option value="">自动顺序</option>'
     + active.map(x => '<option value="' + esc(x.name) + '">' + esc(x.name) + '</option>').join('');
   if (savedStart) $('startat').value = savedStart;
+  buildStartGrid(active);
   $('pick').innerHTML = active.map(x =>
-    '<label class="spk on"><input type="checkbox" data-name="' + esc(x.name) + '" checked>' + esc(x.name) + '</label>').join('');
+    '<label class="spk on" title="' + esc(x.name) + '"><input type="checkbox" data-name="' + esc(x.name) + '" checked><span class="tick">✓</span><span class="spt">' + esc(x.name) + '</span></label>').join('');
   if (savedOnly){
     document.querySelectorAll('#pick input').forEach(cb => { cb.checked = savedOnly.includes(cb.dataset.name); });
   }
   paintChips();
-  $('startat').onchange = () => { localStorage.setItem('rt_startat', $('startat').value); syncChips(true); previewOrder(); };
+  $('startat').onchange = () => { localStorage.setItem('rt_startat', $('startat').value); paintStart(); syncChips(true); previewOrder(); };
   $('pick').onchange = () => { syncChips(true); previewOrder(); };
-  $('allspk').onclick = () => {
-    document.querySelectorAll('#pick input').forEach(cb => { cb.checked = true; });
-    syncChips(true); previewOrder();
-  };
   previewOrder();
 }
+$('pickall').onclick = () => {
+  document.querySelectorAll('#pick input').forEach(cb => { cb.checked = true; });
+  syncChips(true); previewOrder();
+};
+$('picknone').onclick = () => {
+  document.querySelectorAll('#pick input').forEach(cb => { cb.checked = false; });
+  syncChips(true); previewOrder();
+};
+/* 排序：↑↓ 调出场顺序，存服务端 */
+let orderDraft = [];
+function renderOrderList(){
+  $('orderlist').innerHTML = orderDraft.map((n, i) =>
+    '<div class="orow"><span class="oi">' + (i + 1) + '</span><span class="on" title="' + esc(n) + '">' + esc(n) + '</span>'
+    + '<button class="ghost" data-i="' + i + '" data-d="-1">↑</button>'
+    + '<button class="ghost" data-i="' + i + '" data-d="1">↓</button></div>').join('');
+}
+$('orderbtn').onclick = async () => {
+  let st = {}, prov = {};
+  try { st = await (await fetch('/api/state',{cache:'no-store'})).json(); } catch(e){}
+  try { prov = await (await fetch('/api/providers',{cache:'no-store'})).json(); } catch(e){}
+  const names = (prov.active || []).map(x => x.name);
+  const saved = (st.order || []).filter(n => names.includes(n));
+  orderDraft = saved.concat(names.filter(n => !saved.includes(n)));
+  renderOrderList();
+  $('maskorder').classList.remove('hide');
+};
+$('orderlist').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const i = parseInt(b.dataset.i, 10), d = parseInt(b.dataset.d, 10);
+  const j = i + d;
+  if (j < 0 || j >= orderDraft.length) return;
+  const t = orderDraft[i]; orderDraft[i] = orderDraft[j]; orderDraft[j] = t;
+  renderOrderList();
+};
+$('orderok').onclick = async () => {
+  $('maskorder').classList.add('hide');
+  try {
+    await fetch('/api/order_set', {method:'POST', headers:{'Content-Type':'application/json; charset=utf-8'},
+      body: JSON.stringify({order: orderDraft})});
+  } catch(e){}
+  previewOrder();
+};
+$('orderreset').onclick = async () => {
+  $('maskorder').classList.add('hide');
+  try {
+    await fetch('/api/order_set', {method:'POST', headers:{'Content-Type':'application/json; charset=utf-8'},
+      body: JSON.stringify({order: []})});
+  } catch(e){}
+  previewOrder();
+};
+$('maskorder').onclick = e => { if (e.target === $('maskorder')) $('maskorder').classList.add('hide'); };
+/* 密钥：填一次存本机 _keys.json */
+async function renderKeys(){
+  let d = {keys: []};
+  try { d = await (await fetch('/api/keys',{cache:'no-store'})).json(); } catch(e){}
+  if (!d.keys.length){ $('keylist').innerHTML = '<div class="mdesc">providers.json 里还没有配置 key_env 的席位。</div>'; return; }
+  $('keylist').innerHTML = d.keys.map(k => {
+    const st = k.in_env ? '<span class="ks ok">环境变量已设置</span>'
+              : (k.in_file ? '<span class="ks ok">已保存</span>' : (k.local ? '<span class="ks ok">本机端点，不需要</span>' : '<span class="ks miss">未配置</span>'));
+    return '<div class="krow"><div class="kh"><span class="kn">' + esc(k.name) + '</span>'
+      + '<span class="ke">' + esc(k.env) + '</span>' + st + '</div>'
+      + '<div class="ki"><input type="password" data-env="' + esc(k.env) + '" placeholder="粘贴 key，留空保存=删除" autocomplete="off">'
+      + '<button class="ghost" data-save="' + esc(k.env) + '">保存</button></div></div>';
+  }).join('');
+}
+$('keybtn').onclick = async () => { await renderKeys(); $('maskkeys').classList.remove('hide'); };
+$('keylist').onclick = async (e) => {
+  const b = e.target.closest('button[data-save]'); if (!b) return;
+  const env = b.dataset.save;
+  const inp = document.querySelector('#keylist input[data-env="' + env.replace(/"/g, '\\"') + '"]');
+  const val = inp ? inp.value : '';
+  b.disabled = true; b.textContent = '…';
+  try {
+    await fetch('/api/keys', {method:'POST', headers:{'Content-Type':'application/json; charset=utf-8'},
+      body: JSON.stringify({env: env, value: val})});
+    if (inp) inp.value = '';
+    await renderKeys();
+    refresh();
+  } catch(err){ alert('保存失败：' + err); }
+  b.disabled = false;
+};
+$('maskkeys').onclick = e => { if (e.target === $('maskkeys')) $('maskkeys').classList.add('hide'); };
+$('keyok').onclick = () => $('maskkeys').classList.add('hide');
+/* 附件：点「附件」弹面板，可增可删 */
+$('filebtn').onclick = () => { $('maskfile').classList.remove('hide'); };
+$('maskfile').onclick = e => { if (e.target === $('maskfile')) $('maskfile').classList.add('hide'); };
+$('filepick').onclick = () => $('file').click();
+$('fileok').onclick = () => $('maskfile').classList.add('hide');
 function canStart(){
   const a = orderArgs();
   if (!a.nsel) { alert('至少勾一个发言口'); return false; }
@@ -860,16 +1203,7 @@ $('reset').onclick = async () => {
   let s = {};
   try { s = await (await fetch('/api/state',{cache:'no-store'})).json(); } catch(e){}
   if (s.running) { alert('正在跑，先点「停止」再开新会'); return; }
-  const n = (s.messages || []).length, r = s.rounds_done || 0;
-  if (!confirm('开新会议？\n当前 ' + r + ' 轮 / ' + n + ' 条会先存档到 _archive 目录，然后清空重来。\n存档文件不会丢，随时可以翻。')) return;
-  try{
-    const res = await (await fetch('/api/newroom',{method:'POST',
-      headers:{'Content-Type':'application/json; charset=utf-8'},
-      body:JSON.stringify({topic:$('topic').value.trim()})})).json();
-    if (res.error) { alert(res.error); return; }
-    if (res.archive) alert('已存档：_archive\\' + res.archive);
-  }catch(e){ alert('开新会失败：' + e); }
-  refresh();
+  openModal('new', s);
 };
 /* ---- 发言框：多行、自动长高，Enter 换行，Ctrl/⌘+Enter 发送 ---- */
 function growBox(){
@@ -912,7 +1246,21 @@ if(window.visualViewport){
   };
   vv.addEventListener('resize', kb); vv.addEventListener('scroll', kb); kb();
 }
-if($('more')) $('more').onclick = () => { document.body.classList.toggle('more'); setTimeout(layoutFix, 0); };
+/* 「⋯」展开时自动回到顶部（否则发言一多就得手动往上翻），收起后回到原来的位置 */
+let scrollBeforeMore = 0;
+if($('more')) $('more').onclick = () => {
+  const opening = !document.body.classList.contains('more');
+  if(opening) scrollBeforeMore = window.scrollY;
+  document.body.classList.toggle('more');
+  setTimeout(() => {
+    layoutFix();
+    try {
+      window.scrollTo({top: opening ? 0 : scrollBeforeMore, behavior: 'auto'});
+    } catch(e) {
+      window.scrollTo(0, opening ? 0 : scrollBeforeMore);
+    }
+  }, 0);
+};
 
 /* ---- 新消息自动跟到底（你自己往上翻的时候不打扰） ---- */
 let lastCount = -1, stickBottom = true;
@@ -923,8 +1271,12 @@ window.addEventListener('scroll', () => {
 (async () => {
   renderSpeakers();
   const p = await (await fetch('/api/providers',{cache:'no-store'})).json();
-  $('who').textContent = '出场：' + p.active.map(x=>x.name).join('  ·  ')
+  $('whotext').textContent = '出场：' + p.active.map(x=>x.name).join('  ·  ')
     + (p.skipped.length ? '    未配置：' + p.skipped.map(x=>x.name+'（'+x.reason+'）').join('；') : '');
+  $('whobtn').onclick = () => {
+    const open = $('who').classList.toggle('open');
+    $('whobtn').textContent = open ? '收起' : '全部';
+  };
   let s0 = {};
   try { s0 = await (await fetch('/api/state',{cache:'no-store'})).json(); } catch(e){}
   buildOrder(p.active || [], s0.only, s0.start_at);
@@ -1043,7 +1395,27 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 k = 0
             cfg, active = load_config()
-            self._send(200, {"order": [p["name"] for p in pick_order(active, start_at, only or None, k)]})
+            self._send(200, {"order": [p["name"] for p in pick_order(active, start_at, only or None, k,
+                                                                    STATE.get("order") or None)]})
+        elif self.path.startswith("/api/keys"):
+            cfg, active = load_config()
+            saved = load_saved_keys()
+            seen, rows = set(), []
+            for p in cfg.get("providers", []):
+                env = (p.get("key_env") or "").strip()
+                if not env or env in seen:
+                    continue
+                seen.add(env)
+                base = p.get("base_url", "")
+                local = any(s in base for s in ("127.0.0.1", "localhost", "192.168.", "10."))
+                rows.append({
+                    "env": env,
+                    "name": p.get("name", ""),
+                    "local": local,
+                    "in_env": bool((os.environ.get(env) or "").strip()),
+                    "in_file": bool(saved.get(env)),
+                })
+            self._send(200, {"keys": rows})
         elif self.path.startswith("/api/providers"):
             cfg, active = load_config()
             skipped = [{"name": p["name"], "reason": p.get("_skip_reason", "")}
@@ -1130,7 +1502,42 @@ class Handler(BaseHTTPRequestHandler):
             body = {}
         path = self.path
 
-        if path.startswith("/api/select"):
+        if path.startswith("/api/keys"):
+            env = (body.get("env") or "").strip()
+            value = (body.get("value") or "").strip()
+            try:
+                allowed = {(p.get("key_env") or "").strip() for p in load_config()[0].get("providers", [])}
+            except Exception:
+                allowed = set()
+            if not env or env not in allowed:
+                self._send(400, {"error": "未知的密钥名"})
+                return
+            saved = load_saved_keys()
+            if value:
+                saved[env] = value
+            else:
+                saved.pop(env, None)
+            save_saved_keys(saved)
+            self._send(200, {"ok": True, "env": env, "has": bool(saved.get(env))})
+
+        elif path.startswith("/api/order_set"):
+            names = body.get("order") or []
+            if isinstance(names, str):
+                names = names.split(",")
+            names = [str(x).strip() for x in names if str(x).strip()]
+            with STATE_LOCK:
+                STATE["order"] = names
+                save_state()
+            self._send(200, {"ok": True, "order": names})
+
+        elif path.startswith("/api/topic"):
+            topic = (body.get("topic") or "").strip()[:120]
+            with STATE_LOCK:
+                STATE["topic"] = topic
+                save_state()
+            self._send(200, {"ok": True, "topic": topic})
+
+        elif path.startswith("/api/select"):
             with STATE_LOCK:
                 raw_only = body.get("only") or []
                 if isinstance(raw_only, str):
@@ -1245,24 +1652,15 @@ def load_token():
 
 
 def lan_ips():
-    """本机的局域网 IPv4，给不在本机回环里的程序（手机、别的电脑）用。"""
+    """本机的局域网 IPv4，给不在本机回环里的程序用。"""
     ips = []
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            s.connect(("8.8.8.8", 80))   # 不会真发包，只是借路由表选出出口地址
-            ip = s.getsockname()[0]
-            if ip and not ip.startswith("127."):
-                ips.append(ip)
+            s.connect(("192.168.1.1", 80))
+            ips.append(s.getsockname()[0])
         finally:
             s.close()
-    except Exception:
-        pass
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ip = info[4][0]
-            if ip and not ip.startswith("127.") and ip not in ips:
-                ips.append(ip)
     except Exception:
         pass
     return ips
