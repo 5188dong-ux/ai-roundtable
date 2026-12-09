@@ -560,6 +560,8 @@ PAGE = r"""<!DOCTYPE html>
   body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;padding-bottom:calc(var(--foot,150px) + 18px)}
   .bar{padding:12px 20px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--bg);position:sticky;top:0;z-index:6}
   .bar.two{top:var(--h1,57px);z-index:5;padding:8px 20px}
+  #bar2{display:none}
+  body.more #bar2{display:flex}
   h1{font-size:15px;margin:0 14px 0 0;font-weight:600}
   input[type=text],input[type=password],textarea{flex:1;min-width:200px;background:var(--card);border:1px solid var(--line);color:var(--ink);padding:9px 12px;border-radius:8px;font-size:14px}
   textarea{font-family:inherit;line-height:1.55;resize:none;overflow-y:hidden;white-space:pre-wrap;max-height:34vh;display:block}
@@ -709,7 +711,7 @@ PAGE = r"""<!DOCTYPE html>
   <button id="next" class="go">接一轮</button>
   <button id="stop" class="ghost">停止</button>
   <button id="reset" class="ghost opt" title="把当前整场存档，然后开一个全新的空会议">新开会</button>
-  <button id="more" class="ghost only-mobile" title="展开/收起话题、附件与设置">⋯</button>
+  <button id="more" class="ghost" title="展开/收起设置栏">⋯</button>
 </div>
 <div class="bar two" id="bar2">
   <span class="lbl who-lbl">从谁开始</span>
@@ -1259,10 +1261,12 @@ if(window.visualViewport){
 let scrollBeforeMore = 0;
 if($('more')) $('more').onclick = () => {
   const opening = !document.body.classList.contains('more');
-  if(opening) scrollBeforeMore = window.scrollY;
+  const narrow = window.innerWidth <= 760;
+  if(opening && narrow) scrollBeforeMore = window.scrollY;
   document.body.classList.toggle('more');
   setTimeout(() => {
     layoutFix();
+    if(!narrow) return;                       // 桌面就地把设置栏收起/展开，不动阅读位置
     try {
       window.scrollTo({top: opening ? 0 : scrollBeforeMore, behavior: 'auto'});
     } catch(e) {
@@ -1276,6 +1280,18 @@ let lastCount = -1, stickBottom = true;
 window.addEventListener('scroll', () => {
   stickBottom = (window.innerHeight + window.scrollY) >= (document.body.scrollHeight - 160);
 }, {passive:true});
+
+/* 设置栏默认：宽屏展开、窄屏收起 */
+const wideDefault = () => window.innerWidth > 760;
+document.body.classList.toggle('more', wideDefault());
+let wasWide = wideDefault();
+window.addEventListener('resize', () => {
+  const wide = wideDefault();
+  if (wide === wasWide) return;
+  wasWide = wide;
+  document.body.classList.toggle('more', wide);
+  layoutFix();
+});
 
 (async () => {
   renderSpeakers();
