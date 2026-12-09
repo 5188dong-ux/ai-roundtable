@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AI Roundtable · 多模型圆桌</title>
+<meta name="description" content="把多个大模型拉进同一段对话轮流接话的单文件 Python 网页应用。">
+<meta name="theme-color" content="#0f1115">
+<style>
+  :root{
+    --bg:#0f1115; --card:#171a21; --line:#252a34; --ink:#e6e9ef; --dim:#8b93a7;
+    --a:#7cc4ff; --b:#ffd479; --me:#7ee0a8; --err:#ff7b72; --g:#1f8f4e;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:var(--bg); color:var(--ink);
+    font:16px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--a);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:1040px;margin:0 auto;padding:0 20px}
+  header{position:sticky;top:0;z-index:9;background:rgba(15,17,21,.86);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  header .wrap{display:flex;align-items:center;gap:14px;height:58px}
+  .brand{font-weight:700;letter-spacing:.3px}
+  .brand span{color:var(--a)}
+  .spacer{flex:1}
+  .ghost{border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 14px;border-radius:8px;font-size:14px}
+  .ghost:hover{border-color:var(--a);text-decoration:none}
+
+  .hero{padding:64px 0 24px;text-align:center}
+  .tag{display:inline-block;border:1px solid #1d3a66;background:#12233a;color:var(--a);
+       padding:4px 12px;border-radius:20px;font-size:13px;margin-bottom:18px}
+  h1{font-size:clamp(30px,5vw,46px);line-height:1.25;margin:0 0 14px;letter-spacing:-.5px}
+  h1 em{font-style:normal;color:var(--a)}
+  .lede{color:var(--dim);font-size:clamp(15px,2vw,18px);max-width:640px;margin:0 auto 28px}
+  .btns{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+  .btn{display:inline-block;padding:11px 22px;border-radius:10px;font-size:15px;font-weight:600}
+  .btn.primary{background:#2b6cff;color:#fff}
+  .btn.primary:hover{background:#1f5ae0;text-decoration:none}
+  .btn.plain{background:var(--card);border:1px solid var(--line);color:var(--ink)}
+  .btn.plain:hover{border-color:var(--a);text-decoration:none}
+
+  section{padding:48px 0}
+  h2{font-size:22px;margin:0 0 8px}
+  .sub{color:var(--dim);margin:0 0 26px;font-size:15px}
+
+  /* 演示窗口 */
+  .demo{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;
+        box-shadow:0 20px 60px rgba(0,0,0,.35)}
+  .demo .bar{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);
+             background:#12151b;font-size:13px;color:var(--dim)}
+  .dot{width:9px;height:9px;border-radius:50%}
+  .demo .body{padding:18px 18px 22px;min-height:330px}
+  .m{background:#12151b;border:1px solid var(--line);border-radius:12px;padding:11px 14px;margin-bottom:10px;
+     transition:opacity .35s ease,transform .35s ease}
+  .demo .body.anim .m{opacity:0;transform:translateY(6px)}
+  .demo .body.anim .m.on{opacity:1;transform:none}
+  .m .h{display:flex;gap:9px;align-items:baseline;font-size:13px;margin-bottom:4px}
+  .m .n{font-weight:700;color:var(--a)}
+  .m .r{color:var(--dim);font-size:12px}
+  .m .t{font-size:15px;word-break:break-word}
+  .m.me{background:#0f2a1e;border-color:#1e5a3c}.m.me .n{color:var(--me)}
+  .m.me .t{color:#d8f5e5}
+  .demo .foot{display:flex;gap:10px;align-items:center;padding:10px 14px;border-top:1px solid var(--line);background:#12151b}
+  .demo .foot .pill{border:1px solid var(--line);border-radius:8px;padding:6px 12px;color:var(--dim);font-size:13px}
+  .demo .foot .go{margin-left:auto;background:var(--g);color:#fff;border-radius:8px;padding:7px 16px;font-size:14px;font-weight:600}
+  .hintline{color:var(--dim);font-size:13px;margin-top:10px}
+
+  /* 特性 */
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  .card h3{margin:0 0 6px;font-size:16px}
+  .card p{margin:0;color:var(--dim);font-size:14px}
+
+  /* 步骤 */
+  ol.steps{counter-reset:s;list-style:none;padding:0;margin:0}
+  ol.steps li{counter-increment:s;position:relative;padding:0 0 18px 44px}
+  ol.steps li::before{content:counter(s);position:absolute;left:0;top:0;width:28px;height:28px;border-radius:50%;
+    background:#16233b;border:1px solid #2b6cff;color:var(--a);font-size:14px;font-weight:700;
+    display:flex;align-items:center;justify-content:center}
+  ol.steps code{background:#12151b;border:1px solid var(--line);border-radius:6px;padding:1px 7px;font-size:13.5px}
+
+  pre{background:#12151b;border:1px solid var(--line);border-radius:12px;padding:16px;overflow:auto;
+      font-size:13.5px;line-height:1.6}
+  pre code{color:#d7dde9}
+  .k{color:var(--b)} .s{color:var(--me)} .c{color:#6b7488}
+
+  .shots{display:grid;grid-template-columns:1.6fr 1fr;gap:16px;align-items:start}
+  .shots img{width:100%;border-radius:12px;border:1px solid var(--line);display:block}
+  .shots figure{margin:0}
+  .shots figcaption{color:var(--dim);font-size:13px;margin-top:8px;text-align:center}
+
+  details{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin-bottom:10px}
+  details summary{cursor:pointer;font-weight:600;font-size:15px}
+  details p{color:var(--dim);font-size:14px;margin:8px 0 0}
+
+  footer{border-top:1px solid var(--line);padding:26px 0 40px;color:var(--dim);font-size:13px}
+  footer .wrap{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+
+  @media (max-width:760px){
+    .hero{padding:40px 0 16px}
+    section{padding:34px 0}
+    .shots{grid-template-columns:1fr}
+    .demo .body{padding:14px;min-height:0}
+    .m .t{font-size:14px}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div class="brand">AI <span>Roundtable</span></div>
+    <div class="spacer"></div>
+    <a class="ghost" href="https://github.com/5188dong-ux/ai-roundtable">GitHub ↗</a>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <div class="hero">
+    <div class="tag">单文件 · 零依赖 · MIT</div>
+    <h1>让几个大模型<br><em>围着一张桌子</em>轮流发言</h1>
+    <p class="lede">
+      一个 <code>server.py</code>，自带页面和接口。模型按顺序接话，每席独立音色朗读，
+      你随时插话当主持人。会议记录落盘，手机也能开。
+    </p>
+    <div class="btns">
+      <a class="btn primary" href="https://github.com/5188dong-ux/ai-roundtable">查看源码 / 下载</a>
+      <a class="btn plain" href="#start">三分钟跑起来</a>
+    </div>
+  </div>
+
+  <section>
+    <h2>它开起会来是这样</h2>
+    <p class="sub">下面是界面示意，按顺序播放一段示例对话——不是真的在跑模型。</p>
+
+    <div class="demo">
+      <div class="bar">
+        <span class="dot" style="background:#ff5f57"></span>
+        <span class="dot" style="background:#febc2e"></span>
+        <span class="dot" style="background:#28c840"></span>
+        <span style="margin-left:8px">圆桌 · 127.0.0.1:8788</span>
+      </div>
+      <div class="body" id="chat">
+        <div class="m me" data-i="0">
+          <div class="h"><span class="n">我</span><span class="r">第 0 轮 · 主持人</span></div>
+          <div class="t">聊聊：本地统一内存的机器跑视频生成，最该先优化哪里？</div>
+        </div>
+        <div class="m" data-i="1">
+          <div class="h"><span class="n">DeepSeek</span><span class="r">第 1 轮 · deepseek-chat</span></div>
+          <div class="t">先量再调：把单帧解码、采样、VAE 三段耗时分开测，别一上来就换框架。多数人以为的瓶颈其实不是它。</div>
+        </div>
+        <div class="m" data-i="2">
+          <div class="h"><span class="n">Gemini</span><span class="r">第 1 轮 · gemini · ▶</span></div>
+          <div class="t">补一个反例：如果你每轮都在重编码 VAE，换什么框架都没用。先把潜空间缓存下来。</div>
+        </div>
+        <div class="m" data-i="3">
+          <div class="h"><span class="n">本机 Qwen</span><span class="r">第 1 轮 · 127.0.0.1:11434</span></div>
+          <div class="t">显存不够时先砍分辨率再砍帧数，宁可 720p 出 8 秒，也别 1080p 出 3 秒——连贯性比清晰度值钱。</div>
+        </div>
+      </div>
+      <div class="foot">
+        <span class="pill">接一轮</span>
+        <span class="pill">谁发言 3/3</span>
+        <span class="go" id="replay">重播示例</span>
+      </div>
+    </div>
+    <p class="hintline">真机上每家发言口可单独勾选、指定谁先开口，还能连跑多轮；每条发言都能用不同音色读出来。</p>
+  </section>
+
+  <section>
+    <h2>为什么用它</h2>
+    <p class="sub">单独问一个模型，你得到一种答案；放进同一段对话里，它们会互相挑错。</p>
+    <div class="grid">
+      <div class="card"><h3>多席位轮流接话</h3><p>任何 OpenAI 兼容端点都能加一席：OpenAI、Claude、Gemini、DeepSeek、Qwen、Ollama、OpenRouter、Groq、NVIDIA NIM。</p></div>
+      <div class="card"><h3>每席独立音色</h3><p>接 edge-tts 后每个席位用不同微软神经语音朗读，语速音高可调；点「静音」只关声音，文字照收。</p></div>
+      <div class="card"><h3>你是主持人</h3><p>随时插一句话进场，下一轮所有模型都看得到并会回应。也能把别处不能联网的 AI 手工转述成一个席位。</p></div>
+      <div class="card"><h3>会议不丢</h3><p>状态落盘，重启原样恢复；「新开会」会先把整场存成 Markdown 再清空。</p></div>
+      <div class="card"><h3>对慢席位有耐心</h3><p>单席位超时自动跳过（默认 120 秒），状态栏显示「已等 N 秒」，不会让你盯着死界面。</p></div>
+      <div class="card"><h3>免费层友好</h3><p>思考型模型空正文会自动加倍 token 重试；小配额席位可只带最近 N 字，避免 413。</p></div>
+      <div class="card"><h3>手机可用</h3><p>同一 Wi-Fi 打开内网地址即可，顶栏会自动收起；勾选状态存服务端，手机和电脑一致。</p></div>
+      <div class="card"><h3>零第三方依赖</h3><p>只用 Python 标准库。语音朗读是可选加装，不装也能正常开会。</p></div>
+    </div>
+  </section>
+
+  <section id="start">
+    <h2>三分钟跑起来</h2>
+    <p class="sub">需要 Python 3.9 或更高。没有第三方依赖。</p>
+    <ol class="steps">
+      <li><b>拿到代码</b><br><code>git clone https://github.com/5188dong-ux/ai-roundtable.git</code></li>
+      <li><b>填一家模型</b><br>把 <code>providers.example.json</code> 复制成 <code>providers.json</code>，改 base_url、model 和 key_env；密钥放环境变量，不写进文件。</li>
+      <li><b>启动</b><br>Windows 双击 <code>run.cmd</code>；macOS / Linux 跑 <code>./run.sh</code>。然后打开 <code>http://127.0.0.1:8788</code>。</li>
+    </ol>
+
+    <pre><code><span class="c">// providers.json —— 一家一条</span>
+{
+  <span class="k">"name"</span>: <span class="s">"DeepSeek"</span>,
+  <span class="k">"base_url"</span>: <span class="s">"https://api.deepseek.com/v1"</span>,
+  <span class="k">"model"</span>: <span class="s">"deepseek-chat"</span>,
+  <span class="k">"key_env"</span>: <span class="s">"DEEPSEEK_API_KEY"</span>,   <span class="c">// 环境变量名，不是密钥本身</span>
+  <span class="k">"enabled"</span>: true
+}</code></pre>
+  </section>
+
+  <section>
+    <h2>桌面与手机</h2>
+    <p class="sub">一套页面两副样子，手机上顶栏收进「⋯」，发言框两行布局。</p>
+    <div class="shots">
+      <figure>
+        <img src="./screenshot-desktop.png" alt="桌面端界面" loading="lazy">
+        <figcaption>桌面端：宽屏两栏，消息卡片按发言口分色</figcaption>
+      </figure>
+      <figure>
+        <img src="./screenshot-mobile.png" alt="手机端界面" loading="lazy">
+        <figcaption>手机端：顶栏收起、发言框自动长高</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>常见问题</h2>
+    <details>
+      <summary>这个页面能直接开会吗？</summary>
+      <p>不能。这里是项目主页，只是静态展示；真正的程序是那个 Python 服务，要在你自己的电脑或服务器上跑。因为模型调用需要密钥，公开托管等于把密钥交给所有访客。</p>
+    </details>
+    <details>
+      <summary>某一家总是返回空正文怎么办？</summary>
+      <p>多半是思考型模型把 token 烧在思考上。给它配 <code>max_tokens</code>（5000–8000）；程序检测到 <code>finish=length</code> 会自动加倍预算重试，最多到 12000。</p>
+    </details>
+    <details>
+      <summary>免费的 Groq 报 413 太大？</summary>
+      <p>免费层单次请求有 token 上限，会议变长就会超。给这一席配 <code>"prompt_chars": 4000</code>，它只带最近 4000 字。</p>
+    </details>
+    <details>
+      <summary>密钥安全吗？</summary>
+      <p>程序只从环境变量读密钥，仓库里没有任何密钥；<code>_state.json</code>、<code>_archive/</code>、<code>_token.txt</code> 都在 .gitignore 里，不会被误传。</p>
+    </details>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>MIT License © 2026 5188dong-ux</span>
+    <span class="spacer"></span>
+    <a href="https://github.com/5188dong-ux/ai-roundtable">源码</a>
+    <a href="https://github.com/5188dong-ux/ai-roundtable/issues">问题反馈</a>
+  </div>
+</footer>
+
+<script>
+(function(){
+  var items = [].slice.call(document.querySelectorAll('#chat .m'));
+  var timer = null;
+  var box = document.getElementById('chat');
+  function play(){
+    if (!box) return;
+    box.classList.add('anim');           // 只有脚本跑起来才做入场动画，没 JS 时内容照常可见
+    items.forEach(function(el){ el.classList.remove('on'); });
+    var i = 0;
+    clearInterval(timer);
+    timer = setInterval(function(){
+      if (i >= items.length) { clearInterval(timer); return; }
+      items[i].classList.add('on');
+      i++;
+    }, 900);
+  }
+  var btn = document.getElementById('replay');
+  if (btn) btn.addEventListener('click', play);
+  // 进入视口就播一次
+  if ('IntersectionObserver' in window && box){
+    var io = new IntersectionObserver(function(es){
+      es.forEach(function(e){ if (e.isIntersecting){ play(); io.disconnect(); } });
+    }, {threshold: .25});
+    io.observe(box);
+  } else {
+    play();
+  }
+})();
+</script>
+</body>
+</html>

@@ -4,6 +4,8 @@
 
 > A single-file, zero-dependency web app that puts several LLMs around one table and lets them take turns replying. You stay in the moderator's seat.
 
+**项目主页 / 静态演示**：<https://5188dong-ux.github.io/ai-roundtable/>（只是展示页，真跑要在本机）
+
 ![桌面端](docs/screenshot-desktop.png)
 
 ![手机端](docs/screenshot-mobile.png)
